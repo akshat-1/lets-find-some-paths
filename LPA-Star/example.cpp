@@ -1,49 +1,71 @@
 #include "MazeGenerator.hpp"
 #include <iostream>
 
+// Helper: print a raw 0/1 grid
+void printRawGrid(const std::vector<std::vector<int>>& grid) {
+    std::cout << "  Raw grid [0=free, 1=obstacle]:\n";
+    for (auto& row : grid) {
+        std::cout << "    ";
+        for (int v : row) std::cout << v << ' ';
+        std::cout << '\n';
+    }
+    std::cout << '\n';
+}
+
 int main() {
-    // ── Example 1: defaults (1 agent, density 0.4) ────────────────────────
+    // ── Example 1: 1 agent ────────────────────────────────────────────────
     std::cout << "=== Example 1: 8x8, 1 agent, density=0.40, seed=42 ===\n\n";
     {
-        MazeGenerator gen(60, 3, 0.40, 42);
-        MazeResult r = gen.generate();
-        r.print();
-        r.printRaw();
+        MazeGenerator gen(8, 1, 0.40, 42);
+        gen.generate();
+
+        // ① getMaze() — pure 2-D int matrix
+        auto grid = gen.getMaze();
+        printRawGrid(grid);
+
+        // ② getAgentPositions() — starts[] and goals[]
+        auto pos = gen.getAgentPositions();
+        pos.print();
+
+        // Visual overlay (optional helper)
+        gen.printMaze();
     }
 
     // ── Example 2: 3 agents ───────────────────────────────────────────────
     std::cout << "=== Example 2: 10x10, 3 agents, density=0.30, seed=7 ===\n\n";
     {
         MazeGenerator gen(10, 3, 0.30, 7);
-        MazeResult r = gen.generate();
-        r.print();
-        r.printRaw();
+        gen.generate();
+
+        auto grid = gen.getMaze();
+        printRawGrid(grid);
+
+        auto pos = gen.getAgentPositions();
+        pos.print();
+
+        gen.printMaze();
     }
 
-    // ── Example 3: access grid values directly ────────────────────────────
-    std::cout << "=== Example 3: direct access, 6x6, 2 agents, seed=99 ===\n\n";
+    // ── Example 3: direct element access ─────────────────────────────────
+    std::cout << "=== Example 3: direct element access, 6x6, 2 agents ===\n\n";
     {
         MazeGenerator gen(6, 2, 0.35, 99);
-        MazeResult r = gen.generate();
+        gen.generate();
 
-        // Access a cell
-        std::cout << "  grid[0][0] = " << r.grid[0][0]
-                  << "  (0=free, 1=obstacle)\n\n";
+        auto grid = gen.getMaze();
+        auto pos  = gen.getAgentPositions();
 
-        for (int a = 0; a < static_cast<int>(r.startPositions.size()); ++a) {
+        std::cout << "  grid[0][0] = " << grid[0][0] << "\n\n";
+
+        for (int a = 0; a < static_cast<int>(pos.starts.size()); ++a) {
             std::cout << "  Agent " << a
-                      << "  start=" << r.startPositions[a].toString()
-                      << "  goal="  << r.goalPositions[a].toString()  << '\n';
-            // Confirm the underlying grid values are still 0 (not 2 or 3)
-            std::cout << "    grid value at start = "
-                      << r.grid[r.startPositions[a].row][r.startPositions[a].col]
-                      << "  (0=free)\n";
-            std::cout << "    grid value at goal  = "
-                      << r.grid[r.goalPositions[a].row][r.goalPositions[a].col]
-                      << "  (0=free)\n";
+                      << "  start=" << pos.starts[a].toString()
+                      << "  goal="  << pos.goals[a].toString()  << '\n';
+            // Confirm grid values at these positions are still 0 (not mutated)
+            std::cout << "    grid at start = " << grid[pos.starts[a].row][pos.starts[a].col] << '\n';
+            std::cout << "    grid at goal  = " << grid[pos.goals[a].row ][pos.goals[a].col ] << '\n';
         }
         std::cout << '\n';
-        r.printRaw();
     }
 
     return 0;

@@ -9,12 +9,7 @@
 #include <string>
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Grid cell constants
-//  The grid is a plain 2-D matrix of int:
-//      0  →  free path
-//      1  →  obstacle
-//  Start and goal positions are stored separately in MazeResult and are
-//  NOT written into the grid, keeping the grid a clean binary map.
+//  Grid constants:  0 = free path,  1 = obstacle
 // ─────────────────────────────────────────────────────────────────────────────
 static constexpr int CELL_FREE     = 0;
 static constexpr int CELL_OBSTACLE = 1;
@@ -34,63 +29,20 @@ struct Position {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  MazeResult
-//  ─────────────────────────────────────────────────────────────────────────────
-//  grid            : 2-D matrix of int  (0=free, 1=obstacle)
-//                    accessed as  grid[row][col]
-//  startPositions  : one Position per agent  (sampled from bottom half)
-//  goalPositions   : one Position per agent  (sampled from top    half)
-//  rows / cols     : grid dimensions
+//  AgentPositions — returned by getAgentPositions()
+//
+//  starts[i]  →  start Position of agent i   (sampled from bottom half)
+//  goals[i]   →  goal  Position of agent i   (sampled from top    half)
 // ─────────────────────────────────────────────────────────────────────────────
-struct MazeResult {
-    std::vector<std::vector<int>> grid;   // pure binary map: 0=free, 1=obstacle
+struct AgentPositions {
+    std::vector<Position> starts;
+    std::vector<Position> goals;
 
-    std::vector<Position> startPositions; // size == numAgents
-    std::vector<Position> goalPositions;  // size == numAgents
-
-    int rows{0};
-    int cols{0};
-
-    // ── pretty-print (S/G overlay for readability, grid itself untouched) ────
     void print() const {
-        std::cout << "Grid (" << rows << "x" << cols
-                  << ")  [0=free, 1=obstacle]:\n";
-
-        std::vector<std::vector<char>> display(rows, std::vector<char>(cols));
-        for (int r = 0; r < rows; ++r)
-            for (int c = 0; c < cols; ++c)
-                display[r][c] = (grid[r][c] == CELL_OBSTACLE) ? '#' : '.';
-
-        for (auto& sp : startPositions)
-            if (sp.row >= 0) display[sp.row][sp.col] = 'S';
-        for (auto& gp : goalPositions)
-            if (gp.row >= 0) display[gp.row][gp.col] = 'G';
-
-        for (int r = 0; r < rows; ++r) {
-            std::cout << "  ";
-            for (int c = 0; c < cols; ++c)
-                std::cout << ' ' << display[r][c];
-            std::cout << '\n';
-        }
-        std::cout << '\n';
-
-        for (int a = 0; a < static_cast<int>(startPositions.size()); ++a) {
+        for (int a = 0; a < static_cast<int>(starts.size()); ++a) {
             std::cout << "  Agent " << a
-                      << "  start=" << startPositions[a].toString()
-                      << "  goal="  << goalPositions[a].toString() << '\n';
-        }
-        std::cout << '\n';
-    }
-
-    // ── raw numeric dump — shows the actual 0/1 values ───────────────────────
-    void printRaw() const {
-        std::cout << "Raw grid (" << rows << "x" << cols
-                  << ")  [0=free, 1=obstacle]:\n";
-        for (int r = 0; r < rows; ++r) {
-            std::cout << "  ";
-            for (int c = 0; c < cols; ++c)
-                std::cout << grid[r][c] << ' ';
-            std::cout << '\n';
+                      << "  start=" << starts[a].toString()
+                      << "  goal="  << goals[a].toString()  << '\n';
         }
         std::cout << '\n';
     }
@@ -99,26 +51,27 @@ struct MazeResult {
 // ─────────────────────────────────────────────────────────────────────────────
 //  MazeGenerator
 //
-//  Constructor parameters
-//  ───────────────────────
-//  size       : number of rows AND columns (square grid), must be >= 2
-//  numAgents  : number of agents to place  (default 1)
-//  density    : ratio  #obstacles / #total_cells  in [0,1]  (default 0.4)
-//  seed       : RNG seed for full reproducibility
+//  Constructor
+//  ────────────
+//  size       : rows == cols of the square grid  (must be >= 2)
+//  numAgents  : agents to place                  (default 1)
+//  density    : #obstacles / #total_cells         (default 0.4, range [0,1])
+//  seed       : RNG seed
 //
-//  generate() algorithm
-//  ─────────────────────
-//  1. Create size x size grid, all 0 (free).
-//  2. Shuffle all cell indices; mark the first floor(density * size^2) as 1.
-//  3. Divide grid at midRow = size/2:
-//       top    half : rows [0      .. midRow-1]  -> goal   candidates
-//       bottom half : rows [midRow .. size-1  ]  -> start  candidates
-//  4. Collect free (0) cells from each half into separate pools.
-//  5. Shuffle pools; take first numAgents entries from each -> unique positions.
-//  6. Return MazeResult  (grid stays 0/1 only; positions stored separately).
+//  Workflow
+//  ────────
+//    MazeGenerator gen(10, 3, 0.35, 42);
+//    gen.generate();                        // build the maze once
+//
+//    auto grid = gen.getMaze();             // 2-D int matrix (0/1)
+//    auto pos  = gen.getAgentPositions();   // starts[] and goals[]
+//
+//  generate() must be called before getMaze() or getAgentPositions().
+//  Calling generate() again with fresh state rebuilds everything.
 // ─────────────────────────────────────────────────────────────────────────────
 class MazeGenerator {
 public:
+    // ── Constructor ──────────────────────────────────────────────────────────
     explicit MazeGenerator(int      size,
                            int      numAgents = 1,
                            double   density   = 0.4,
@@ -127,6 +80,7 @@ public:
         , m_numAgents(numAgents)
         , m_density(density)
         , m_seed(seed)
+        , m_generated(false)
     {
         if (size < 2)
             throw std::invalid_argument("Maze size must be at least 2.");
@@ -142,15 +96,24 @@ public:
     double   density()   const { return m_density;   }
     unsigned seed()      const { return m_seed;      }
 
-    // ── Generate ─────────────────────────────────────────────────────────────
-    MazeResult generate() const {
+    // ─────────────────────────────────────────────────────────────────────────
+    //  generate()
+    //  ──────────
+    //  Builds the maze and agent positions internally.
+    //  Must be called once before getMaze() or getAgentPositions().
+    //
+    //  Algorithm:
+    //    1. Fill size×size grid with 0 (free).
+    //    2. Shuffle all cell indices; mark first floor(density*size²) as 1.
+    //    3. midRow = size/2  →  top half [0..midRow-1], bottom half [midRow..size-1]
+    //    4. Collect free cells from each half into separate pools.
+    //    5. Shuffle pools; assign first numAgents entries as start/goal.
+    // ─────────────────────────────────────────────────────────────────────────
+    void generate() {
         std::mt19937 rng(m_seed);
 
-        // ── 1. Initialise grid: every cell = 0 (free) ─────────────────────
-        MazeResult result;
-        result.rows = m_size;
-        result.cols = m_size;
-        result.grid.assign(m_size, std::vector<int>(m_size, CELL_FREE));
+        // ── 1. Init grid: all 0 (free) ────────────────────────────────────
+        m_grid.assign(m_size, std::vector<int>(m_size, CELL_FREE));
 
         // ── 2. Place obstacles (set to 1) ─────────────────────────────────
         const int totalCells   = m_size * m_size;
@@ -161,62 +124,121 @@ public:
         std::shuffle(indices.begin(), indices.end(), rng);
 
         for (int i = 0; i < numObstacles; ++i) {
-            int r = indices[i] / m_size;
-            int c = indices[i] % m_size;
-            result.grid[r][c] = CELL_OBSTACLE;   // 1
+            m_grid[indices[i] / m_size][indices[i] % m_size] = CELL_OBSTACLE;
         }
 
-        // ── 3. Split grid into top / bottom halves ────────────────────────
-        //  midRow is the first row that belongs to the bottom half.
-        //  Odd size -> bottom half has one extra row.
-        //  Example: size=5 -> midRow=2 -> top [0,1], bottom [2,3,4]
-        const int midRow = m_size / 2;
+        // ── 3 & 4. Split and collect free cells ───────────────────────────
+        const int midRow = m_size / 2;   // first row of bottom half
 
-        std::vector<Position> bottomFree;   // start candidates
-        std::vector<Position> topFree;      // goal  candidates
+        std::vector<Position> bottomFree;  // start pool
+        std::vector<Position> topFree;     // goal  pool
 
         for (int r = 0; r < m_size; ++r) {
             for (int c = 0; c < m_size; ++c) {
-                if (result.grid[r][c] != CELL_FREE) continue;
-                if (r >= midRow)
-                    bottomFree.push_back({r, c});
-                else
-                    topFree.push_back({r, c});
+                if (m_grid[r][c] != CELL_FREE) continue;
+                (r >= midRow ? bottomFree : topFree).push_back({r, c});
             }
         }
 
-        // ── 4. Validate that enough free cells exist ───────────────────────
         if (static_cast<int>(bottomFree.size()) < m_numAgents)
             throw std::runtime_error(
                 "Bottom half has fewer than " + std::to_string(m_numAgents) +
-                " free cell(s) for agent start(s). "
-                "Reduce density or increase maze size.");
+                " free cell(s). Reduce density or increase maze size.");
 
         if (static_cast<int>(topFree.size()) < m_numAgents)
             throw std::runtime_error(
                 "Top half has fewer than " + std::to_string(m_numAgents) +
-                " free cell(s) for agent goal(s). "
-                "Reduce density or increase maze size.");
+                " free cell(s). Reduce density or increase maze size.");
 
         // ── 5. Uniformly sample unique positions ──────────────────────────
         std::shuffle(bottomFree.begin(), bottomFree.end(), rng);
         std::shuffle(topFree.begin(),    topFree.end(),    rng);
 
-        result.startPositions.reserve(m_numAgents);
-        result.goalPositions.reserve(m_numAgents);
+        m_positions.starts.clear();
+        m_positions.goals.clear();
+        m_positions.starts.reserve(m_numAgents);
+        m_positions.goals.reserve(m_numAgents);
 
         for (int a = 0; a < m_numAgents; ++a) {
-            result.startPositions.push_back(bottomFree[a]);
-            result.goalPositions.push_back(topFree[a]);
+            m_positions.starts.push_back(bottomFree[a]);
+            m_positions.goals.push_back(topFree[a]);
         }
 
-        // grid stays pure 0/1 — start/goal are NOT written into the grid
-        return result;
+        m_generated = true;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  getMaze()
+    //  ─────────
+    //  Returns the 2-D grid as a  vector<vector<int>>.
+    //      grid[row][col] == 0  →  free path
+    //      grid[row][col] == 1  →  obstacle
+    //
+    //  The grid is a pure binary map; start/goal cells are NOT marked here.
+    // ─────────────────────────────────────────────────────────────────────────
+    std::vector<std::vector<int>> getMaze() const {
+        checkGenerated("getMaze");
+        return m_grid;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  getAgentPositions()
+    //  ───────────────────
+    //  Returns an AgentPositions struct with two parallel arrays:
+    //      .starts[i]  →  start Position of agent i
+    //      .goals[i]   →  goal  Position of agent i
+    //
+    //  Starts are drawn uniformly from the bottom half of the grid.
+    //  Goals  are drawn uniformly from the top    half of the grid.
+    //  All positions within each role are unique.
+    // ─────────────────────────────────────────────────────────────────────────
+    AgentPositions getAgentPositions() const {
+        checkGenerated("getAgentPositions");
+        return m_positions;
+    }
+
+    // ── Optional: pretty-print the maze with S/G overlay ─────────────────────
+    void printMaze() const {
+        checkGenerated("printMaze");
+
+        std::cout << "Maze (" << m_size << "x" << m_size
+                  << ")  [0=free, 1=obstacle]:\n";
+
+        // overlay for display only — m_grid stays untouched
+        std::vector<std::vector<char>> display(m_size,
+                                               std::vector<char>(m_size));
+        for (int r = 0; r < m_size; ++r)
+            for (int c = 0; c < m_size; ++c)
+                display[r][c] = (m_grid[r][c] == CELL_OBSTACLE) ? '#' : '.';
+
+        for (auto& sp : m_positions.starts) display[sp.row][sp.col] = 'S';
+        for (auto& gp : m_positions.goals)  display[gp.row][gp.col] = 'G';
+
+        for (int r = 0; r < m_size; ++r) {
+            std::cout << "  ";
+            for (int c = 0; c < m_size; ++c)
+                std::cout << ' ' << display[r][c];
+            std::cout << '\n';
+        }
+        std::cout << '\n';
     }
 
 private:
+    // ── Check that generate() has been called ────────────────────────────────
+    void checkGenerated(const char* caller) const {
+        if (!m_generated)
+            throw std::logic_error(
+                std::string(caller) +
+                "() called before generate(). Call generate() first.");
+    }
+
+    // ── Member data ──────────────────────────────────────────────────────────
     int      m_size;
     int      m_numAgents;
     double   m_density;
     unsigned m_seed;
+    bool     m_generated;
+
+    std::vector<std::vector<int>> m_grid;      // 2-D matrix: 0=free, 1=obstacle
+    AgentPositions                m_positions; // starts[] and goals[]
 };
